@@ -11,6 +11,8 @@
 \usepackage{booktabs}
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.18}
+\definecolor{corSA}{HTML}{2A78D6}
+\definecolor{corHiGHS}{HTML}{EB6834}
 \usepackage[ruled,vlined,linesnumbered]{algorithm2e}
 \usepackage[round]{natbib}
 \usepackage[hidelinks]{hyperref}
@@ -396,7 +398,8 @@ e jifc05--jifc08 (10{,}2\% a 17{,}2\%) e menores na família jifc09--jifc12
 replicações não passa de 0{,}31\% do valor médio, de modo que o resultado
 depende pouco da semente.
 
-Em nove das doze instâncias, a média do SA supera o BKV, e a vantagem tende
+Em nove das doze instâncias, a média do SA supera o BKV
+(Figura~\ref{fig:bkv}), e a vantagem tende
 a crescer com o tamanho da instância, chegando a 12{,}8\% em jifc04. Nas três
 instâncias restantes (jifc01, jifc09 e jifc10), a média fica entre 0{,}18\% e
 0{,}41\% abaixo do BKV; a melhor replicação fica 0{,}13\% abaixo dele em
@@ -407,6 +410,38 @@ referência mais informativa: nenhuma solução do SA os ultrapassa, e a melhor
 solução de cada instância está entre 0{,}13\% e 4{,}7\% abaixo do limite.
 Esse valor limita a distância ao ótimo por cima, pois inclui também a folga
 do próprio limite.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[ybar=1pt, bar width=6pt, width=\textwidth, height=5.2cm,
+                 ymin=0, ymax=120, ytick={0,20,...,120}, ylabel={\% do BKV},
+                 symbolic x coords={jifc01,jifc02,jifc03,jifc04,jifc05,jifc06,
+                                    jifc07,jifc08,jifc09,jifc10,jifc11,jifc12},
+                 xtick=data, enlarge x limits=0.05, font=\small,
+                 x tick label style={font=\scriptsize},
+                 ymajorgrids, grid style={gray!25}, axis line style={gray!70},
+                 tick style={gray!70}, axis x line*=bottom, axis y line*=left,
+                 legend style={at={(0.5,1.03)}, anchor=south, legend columns=-1,
+                               draw=none, font=\small, /tikz/every even column/.append style={column sep=1em}}]
+      \addplot[fill=corSA, draw=none] table[x=inst, y=sa, col sep=comma]
+        {tabelas/grafico_bkv.csv};
+      \addplot[fill=corHiGHS, draw=none,
+               nodes near coords, point meta=explicit symbolic,
+               every node near coord/.append style={font=\tiny, text=black!70}]
+        table[x=inst, y=highs, meta=rotulo, col sep=comma]
+        {tabelas/grafico_bkv.csv};
+      \draw[black, dashed] ({rel axis cs:0,0} |- {axis cs:jifc01,100})
+        -- ({rel axis cs:1,0} |- {axis cs:jifc01,100})
+        node[pos=1, above left, font=\scriptsize] {BKV};
+      \legend{SA (média de 10 replicações), HiGHS (1800\,s)}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Valor médio do SA e valor da solução do HiGHS em relação ao BKV
+    (100\%). Nas instâncias com $n\ge1000$, a solução do HiGHS fica abaixo de
+    1\% do BKV.}
+  \label{fig:bkv}
+\end{figure}
 
 O desempenho do solver depende fortemente do tamanho da instância. Com
 $n=500$, ele resolveu jifc01 até a otimalidade em 1777\,s e terminou jifc05 e

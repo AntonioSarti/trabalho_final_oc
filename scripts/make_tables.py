@@ -140,6 +140,23 @@ def tab_results(out_dir):
     write(out_dir, "resultados.tex", "\n".join(lines))
 
 
+def fig_bkv(out_dir):
+    """Dados do gráfico de barras: SF médio do SA e valor do HiGHS em % do BKV."""
+    sa = defaultdict(list)
+    for r in load("sa_calibrada.csv"):
+        sa[r["instance"]].append(int(r["best"]))
+    mip = {r["instance"]: int(r["value"]) for r in load("mip/mip.csv")}
+    if not sa:
+        return
+    lines = ["inst,sa,highs,rotulo"]
+    for inst in sorted(sa):
+        s = 100 * st.mean(sa[inst]) / BKV[inst]
+        h = 100 * mip.get(inst, 0) / BKV[inst]
+        rotulo = r"$\approx$0" if h < 1 else "~"  # barra do HiGHS invisível
+        lines.append(f"{inst},{s:.2f},{h:.2f},{rotulo}")
+    write(out_dir, "grafico_bkv.csv", "\n".join(lines) + "\n")
+
+
 def tab_proposal(out_dir):
     prop, cal = defaultdict(list), defaultdict(list)
     for r in load("sa_proposta.csv"):
@@ -176,6 +193,7 @@ def main():
     tab_cooling(out_dir)
     tab_operators(out_dir)
     tab_results(out_dir)
+    fig_bkv(out_dir)
     tab_proposal(out_dir)
 
 
