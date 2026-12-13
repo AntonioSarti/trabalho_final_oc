@@ -1,6 +1,5 @@
 #include "instance.hpp"
 
-#include <algorithm>
 #include <queue>
 #include <stdexcept>
 
@@ -27,14 +26,7 @@ Instance Instance::read(std::istream& in) {
         inst.adj[i - 1].push_back(j - 1);
         inst.adj[j - 1].push_back(i - 1);
     }
-    for (auto& list : inst.adj) std::sort(list.begin(), list.end());
     return inst;
-}
-
-bool Instance::adjacent(int u, int v) const {
-    const auto& list = adj[u].size() <= adj[v].size() ? adj[u] : adj[v];
-    int target = adj[u].size() <= adj[v].size() ? v : u;
-    return std::binary_search(list.begin(), list.end(), target);
 }
 
 bool verifySolution(const Instance& inst, const std::vector<int>& sectors,

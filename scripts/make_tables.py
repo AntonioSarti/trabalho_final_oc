@@ -90,7 +90,7 @@ def tab_operators(out_dir):
         return
     insts = ["jifc01", "jifc05", "jifc09"]
     lines = [r"\begin{tabular}{lrrrrr}", r"\toprule",
-             r"Add/Remove/Swap (\%) & jifc01 & jifc05 & jifc09 & média & sem vizinho (\%) \\ \midrule"]
+             r"Add/Remove/Swap (\%) & jifc01 & jifc05 & jifc09 & média & sem movimento (\%) \\ \midrule"]
     for cfg, rows in g.items():
         per = [mean_dev([r for r in rows if r["instance"] == i]) for i in insts]
         idle = 100 * st.mean(int(r["no_move"]) / int(r["iterations"]) for r in rows)

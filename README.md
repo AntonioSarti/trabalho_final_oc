@@ -16,9 +16,19 @@ Problema: **O Jardim Imperial das Flores Caprichosas (JIFC)**. Meta-heurística:
 | `scripts/` | Execução dos experimentos, verificação de soluções e tabelas |
 | `instances/` | Instâncias `jifc01`–`jifc12` ([origem](https://github.com/mrpritt/co-datasets/tree/main/jifc)) e descrição do formato |
 | `results/` | Dados brutos: CSVs, soluções, protocolos do solver e da calibração |
-| `Report/` | Relatório |
+| `Report/final/` | Relatório final (`relatorio.tex`, `relatorio.pdf`) e tabelas geradas |
 
 ## Simulated Annealing
+
+Resumo do método (detalhes na Seção 3 do relatório): a solução é o conjunto
+`C` de setores cultivados. A solução inicial é gulosa (adiciona o vizinho com
+maior esplendor por unidade de água). A cada iteração sorteia-se um operador
+(Add 10%, Remove 20%, Swap 70%) e um movimento viável dele, com até 100
+tentativas; a viabilidade é testada pela água (três maiores `f` guardados) e
+pela conectividade (BFS a partir do Palácio; no Remove, dispensada quando o
+setor que sai tem um único vizinho na solução). Pioras são aceitas com probabilidade `exp(Δ/T)`, e `T`
+cai geometricamente. Código: `src/solution.*` (solução e testes) e
+`src/sa.*` (algoritmo).
 
 Compilação (g++ ≥ 7 ou clang++ com C++17):
 
@@ -66,7 +76,10 @@ python3 -m venv .venv && .venv/bin/pip install highspy==1.15.1 numpy
 
 ```sh
 scripts/run_mip.sh 1800 3          # solver: 30 min por instância, 3 em paralelo
-scripts/run_experiments.sh 5       # SA: calibrada (10 sementes) e proposta (5)
+scripts/run_tuning.sh 7            # calibração dos parâmetros (results/tuning)
+scripts/run_experiments.sh 7       # SA: calibrada (10 sementes) e proposta (5)
+python3 scripts/make_tables.py     # tabelas do relatório (Report/final/tabelas)
+(cd Report/final && latexmk -pdf relatorio.tex)
 python3 scripts/summarize.py final results/sa_calibrada.csv results/mip/mip.csv
 python3 scripts/verify.py instances/jifc01.dat results/sa_calibrada/sol/jifc01_calibrada_s1.sol
 ```

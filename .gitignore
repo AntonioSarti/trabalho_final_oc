@@ -6,3 +6,5 @@ __pycache__/
 Report/final/*.aux
 Report/final/*.log
 Report/final/*.out
+Report/final/*.fdb_latexmk
+Report/final/*.fls

@@ -1,0 +1,530 @@
+% Relatório final do trabalho de INF05010 (2026/2): Simulated Annealing para o
+% JIFC. Tabelas geradas por scripts/make_tables.py a partir de results/.
+% Compilação: latexmk -pdf relatorio.tex  (dentro de Report/final)
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{newtxtext,newtxmath}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage[round]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+
+\titleformat{\section}{\normalsize\bfseries}{\thesection.}{0.5em}{\MakeUppercase}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.2ex plus .5ex}{0.6ex}
+\titlespacing*{\subsection}{0pt}{1ex plus .5ex}{0.4ex}
+\setlength{\parskip}{0.3ex}
+
+% Algoritmos em português.
+\SetKwInOut{Entrada}{Entrada}
+\SetKwInOut{Saida}{Saída}
+\SetKwIF{Se}{SenaoSe}{Senao}{se}{então}{senão se}{senão}{fim}
+\SetKwFor{Enquanto}{enquanto}{faça}{fim}
+\SetKwFor{Para}{para}{faça}{fim}
+\SetKw{Retorna}{retorna}
+\SetAlgorithmName{Algoritmo}{algoritmo}{Lista de algoritmos}
+
+\newcommand{\topdois}{\operatorname{top}_2}
+
+\begin{document}
+
+\begin{center}
+  {\Large\bfseries Simulated Annealing para o Problema do\\[2pt]
+   Jardim Imperial das Flores Caprichosas}\\[10pt]
+  Antônio Carlos Gonçalves Sarti (00130172)\quad
+  Giovanni Rosell Paredes dos Santos (00343890)\\[2pt]
+  {\small Instituto de Informática -- Universidade Federal do Rio Grande do Sul\\
+  INF05010 Otimização Combinatória -- 2026/2 -- Prof.\ Marcus Ritt}
+\end{center}
+
+\begin{center}\bfseries RESUMO\end{center}
+\vspace{-1ex}
+{\small
+No Problema do Jardim Imperial das Flores Caprichosas (JIFC), escolhe-se um
+conjunto conexo de setores de um grafo, contendo o setor do Palácio, que
+maximize o esplendor total sem exceder a capacidade de um aqueduto, mesmo que
+dois setores cultivados precisem de água adicional ao mesmo tempo. Este
+trabalho apresenta uma formulação em programação linear inteira mista, com
+conectividade imposta por fluxo, resolvida com o HiGHS, e um
+\emph{Simulated Annealing} que percorre apenas soluções viáveis com movimentos
+de inclusão, remoção e troca de setores. Nas doze instâncias de referência,
+com 500 a 2000 setores, a média do \emph{Simulated Annealing} supera o
+melhor valor conhecido em nove delas, por até 12{,}8\%, e fica a menos de
+0{,}5\% dele nas demais, com no máximo 15 minutos por execução. O solver prova a
+otimalidade de uma instância, mas não encontra soluções úteis a partir de
+1000 setores em 30 minutos.
+
+\noindent\textbf{Palavras-chave:} Simulated Annealing; subgrafo conexo;
+problema da mochila; programação inteira.}
+
+% ---------------------------------------------------------------------------
+\section{Introdução}
+
+O Jardim Imperial é dividido em um conjunto de setores, alguns ligados por
+portões, e um deles contém o Palácio Imperial. Cultivar um setor proporciona
+esplendor e consome água; além disso, as flores de um setor podem entrar em
+uma fase de florescimento caprichoso, em que o setor consome uma quantidade
+adicional de água. Sabe-se que no máximo dois setores cultivados florescem
+ao mesmo tempo. O problema é escolher os setores cultivados de modo que
+todos sejam alcançáveis a partir do Palácio passando apenas por setores
+cultivados, que o aqueduto suporte o consumo em qualquer cenário de
+florescimento e que o esplendor total seja máximo.
+
+O JIFC generaliza o problema da mochila binária: com grafo completo,
+consumos adicionais nulos e um Palácio sem esplendor nem consumo, ele se
+reduz a escolher itens de valor máximo sob uma capacidade, e portanto é
+NP-difícil. A restrição de conectividade o aproxima dos problemas de
+subgrafo conexo de peso máximo com orçamento, e a capacidade com os dois
+maiores consumos adicionais é um caso simples de restrição robusta.
+
+Neste trabalho, o JIFC é atacado de duas formas. A Seção~\ref{sec:form}
+apresenta uma formulação em programação linear inteira mista (PLIM),
+resolvida com o HiGHS. A Seção~\ref{sec:sa} descreve o \emph{Simulated
+Annealing} (SA) \citep{Kirkpatrick1983} implementado. A
+Seção~\ref{sec:res} relata a calibração dos parâmetros e compara os dois
+métodos nas doze instâncias de referência, e a Seção~\ref{sec:concl}
+conclui.
+
+% ---------------------------------------------------------------------------
+\section{Formulação}\label{sec:form}
+
+\subsection{Definição do problema}
+
+Uma instância é dada por um grafo não direcionado e conexo $G=(S,E)$, com
+setores $S=[n]$ e portões $E$, pelo setor do Palácio $p\in S$, pelo
+esplendor $e_i\geq0$, pelo consumo normal $a_i\geq0$ e pelo consumo
+adicional $f_i\geq0$ de cada setor $i\in S$, e pela capacidade $H$ do
+aqueduto. Uma solução é um conjunto $C\subseteq S$ de setores cultivados com
+$p\in C$ e subgrafo induzido $G[C]$ conexo que respeite
+$\sum_{i\in C}a_i+\sum_{i\in F}f_i\leq H$ para todo $F\subseteq C$ com
+$|F|\leq2$. Como $f_i\geq0$, o pior caso é o dos dois maiores consumos
+adicionais, e a restrição equivale a
+\begin{equation}\label{eq:W}
+  W(C) = \sum_{i\in C}a_i + \topdois(C)\leq H,
+  \qquad \topdois(C)=\max_{F\subseteq C,\,|F|\leq2}\;\sum_{i\in F}f_i .
+\end{equation}
+O objetivo é maximizar o esplendor $E(C)=\sum_{i\in C}e_i$. Como todo
+conjunto viável contém $p$ e os consumos são não negativos, a instância é
+viável se, e somente se, $a_p+f_p\leq H$.
+
+\subsection{Modelo de programação linear inteira mista}
+
+Seja $A=\{(i,j),(j,i):\{i,j\}\in E\}$ o conjunto de arcos. A variável
+binária $x_i$ indica se o setor $i$ é cultivado, e a variável contínua
+$y_{ij}\geq0$ é um fluxo auxiliar no arco $(i,j)$, usado apenas para impor a
+conectividade: o Palácio envia uma unidade de fluxo a cada setor cultivado.
+\begin{align}
+  \max\quad & \textstyle\sum_{i\in S} e_i x_i & & \tag{PLI-1}\\
+  \text{s.a.}\quad & x_p = 1 & & \tag{PLI-2}\\
+  & \textstyle\sum_{i\in S} a_i x_i + \sum_{i\in F} f_i x_i \leq H
+     & & \forall F\subseteq S,\ |F|\leq2 \tag{PLI-3}\\
+  & \textstyle\sum_{(j,i)\in A} y_{ji} - \sum_{(i,j)\in A} y_{ij} = x_i
+     & & \forall i\in S\setminus\{p\} \tag{PLI-4}\\
+  & \textstyle\sum_{(p,j)\in A} y_{pj} - \sum_{(j,p)\in A} y_{jp}
+     = \sum_{i\in S\setminus\{p\}} x_i & & \tag{PLI-5}\\
+  & y_{ij}\leq(n-1)\,x_i,\quad y_{ij}\leq(n-1)\,x_j
+     & & \forall (i,j)\in A \tag{PLI-6, 7}\\
+  & x_i\in\{0,1\},\ y_{ij}\geq0 & & \forall i\in S,\ (i,j)\in A \tag{PLI-8, 9}
+\end{align}
+A restrição (PLI-2) obriga o cultivo do Palácio, e a família (PLI-3) é a
+restrição hídrica para cada cenário de florescimento de até dois setores.
+Pelas equações (PLI-4), cada setor cultivado diferente do Palácio recebe uma
+unidade líquida de fluxo, que sai do Palácio por (PLI-5); esta última é
+redundante, mas facilita a leitura. As restrições (PLI-6) e (PLI-7) proíbem
+fluxo em arcos que tocam setores não cultivados, e $n-1$ é um limite válido
+para o fluxo em um arco. Assim, todo setor cultivado é alcançado a partir do
+Palácio por um caminho de setores cultivados; reciprocamente, todo conjunto
+conexo que contém o Palácio admite um fluxo viável, enviado ao longo de uma
+árvore geradora enraizada em $p$. O modelo descreve, portanto, exatamente as
+soluções do JIFC.
+
+\subsection{Modelo resolvido no solver}
+
+Escrita explicitamente, a família (PLI-3) tem $1+n+\binom{n}{2}$ restrições
+com até $n+2$ coeficientes cada: para $n=2000$, cerca de $2\cdot10^6$
+linhas e $4\cdot10^9$ coeficientes, o que excede a memória disponível. Ela
+foi substituída pela linearização usual da soma dos $k$ maiores valores
+\citep{OgryczakTamir2003}, com variáveis auxiliares $t\geq0$ e $s_i\geq0$:
+\begin{equation}\label{eq:cap}
+  \textstyle\sum_{i\in S} a_i x_i + 2t + \sum_{i\in S} s_i \leq H,
+  \qquad s_i \geq f_i x_i - t \quad \forall i\in S.
+\end{equation}
+Para $x$ fixo, $\min_{t\geq0}\, 2t+\sum_i \max\{0, f_i x_i - t\}$ é
+exatamente a soma dos dois maiores valores $f_i x_i$, atingida com $t$ igual
+ao segundo maior valor. Logo existe $(t,s)$ que satisfaz \eqref{eq:cap} se,
+e somente se, $x$ satisfaz (PLI-3), e o conjunto de soluções viáveis em $x$
+não muda. O modelo resultante tem $2n+2|E|+1$ variáveis e $2n+4|E|+1$
+restrições; para jifc12, são 33\,027 variáveis, 62\,053 restrições e
+188\,155 coeficientes.
+
+% ---------------------------------------------------------------------------
+\section{Descrição da solução}\label{sec:sa}
+
+O SA parte de uma solução gulosa e, a cada iteração, sorteia um vizinho
+viável da solução corrente. Uma melhora é sempre aceita; uma piora de
+$\Delta<0$ no esplendor é aceita com probabilidade $e^{\Delta/T}$, em que a
+temperatura $T$ diminui geometricamente. O Algoritmo~\ref{alg:sa} resume o
+método, e as subseções seguintes detalham cada elemento.
+
+\begin{algorithm}[htbp]
+  \caption{Simulated Annealing para o JIFC.}\label{alg:sa}
+  \small
+  \Entrada{instância; parâmetros $\alpha$, $L$, $p_0$, $p_{\min}$, $K_{\max}$}
+  \Saida{melhor solução encontrada $C^*$}
+  \lSe{$a_p+f_p>H$}{\Retorna instância inviável}
+  $C\gets$ solução gulosa (Seção~\ref{sec:repr}); $C^*\gets C$\;
+  $d\gets$ escala das pioras, estimada por uma caminhada aleatória a partir de $C$\;
+  $T\gets -d/\ln p_0$;\quad $T_{\min}\gets -d/\ln p_{\min}$;\quad $k\gets0$\;
+  \Enquanto{$T>T_{\min}$ \textbf{e} $k<K_{\max}$}{
+    \Para{$L$ iterações}{
+      sorteia um operador e um movimento viável dele, levando $C$ a $C'$\;
+      \lSe{não encontrou movimento}{passa à próxima iteração}
+      $\Delta\gets E(C')-E(C)$\;
+      \Se{$\Delta\geq0$ \textbf{ou} $\mathrm{rand}(0,1)<e^{\Delta/T}$}{
+        $C\gets C'$\;
+        \lSe{$E(C)>E(C^*)$}{$C^*\gets C$}
+      }
+    }
+    $T\gets\alpha T$;\quad $k\gets k+1$\;
+  }
+  \Retorna{$C^*$}
+\end{algorithm}
+
+\subsection{Representação e solução inicial}\label{sec:repr}
+
+Uma solução é o conjunto $C$, representado por um vetor booleano de
+pertinência. A solução mantém também $E(C)$, a soma $\sum_{i\in C}a_i$, os
+índices dos \emph{três} maiores valores de $f$ em $C$, o número de vizinhos
+em $C$ de cada setor e a fronteira $N(C)=\{v\notin C: v \text{ tem vizinho
+em } C\}$. Com os três maiores valores de $f$, $W$ após uma inclusão,
+remoção ou troca é obtido em tempo constante: mesmo que saia um dos dois
+maiores, o terceiro passa a ser o segundo. Esses três valores só são
+recalculados, em $O(|C|)$, quando um deles deixa a solução. Os conjuntos $C$
+e $N(C)$ são guardados em listas com a posição de cada elemento, o que
+permite incluir, remover e sortear um elemento em tempo constante; incluir
+ou remover um setor $u$ custa $O(\deg u)$ para atualizar a fronteira.
+
+A solução inicial é construída de forma gulosa a partir de $C=\{p\}$:
+enquanto houver um setor $u\in N(C)$ com $W(C\cup\{u\})\leq H$, inclui-se o
+de maior razão $r(u)=e_u/(W(C\cup\{u\})-W(C)+\epsilon)$, com
+$\epsilon=10^{-6}$ e empates sorteados. Como só entram setores da
+fronteira, a solução gulosa é conexa e viável.
+
+\subsection{Vizinhanças}
+
+São usados três operadores. O \emph{Add} inclui um setor $v\in N(C)$; o
+\emph{Remove} retira um setor $u\in C\setminus\{p\}$; o \emph{Swap} retira
+$u\in C\setminus\{p\}$ e inclui $v\in N(C)$. A cada iteração, sorteia-se o
+operador com probabilidades $P_{\mathrm{add}}$, $P_{\mathrm{rem}}$ e
+$P_{\mathrm{swap}}=1-P_{\mathrm{add}}-P_{\mathrm{rem}}$ e, em seguida, um
+candidato uniforme do operador ($v$ na fronteira, $u$ em $C$ ou o par
+$(u,v)$). Se o candidato for inviável, sorteia-se outro, até 100 tentativas.
+Cada tentativa é uniforme e independente, então o movimento encontrado é
+uniforme entre os movimentos viáveis do operador. Se as tentativas se
+esgotarem, a iteração termina sem movimento, mas conta para o patamar $L$;
+não há novo sorteio de operador.
+
+\subsection{Teste de viabilidade}
+
+A capacidade hídrica é testada em tempo constante, como descrito acima. Um
+\emph{Remove} nunca a viola, pois os consumos são não negativos. Quanto à
+conectividade, um \emph{Add} nunca desconecta a solução, pois $v$ já tem
+vizinho em $C$. Para um \emph{Remove}, se $u$ tem um único vizinho em $C$
+(é uma folha de $G[C]$), retirá-lo não desconecta nenhum outro setor; caso
+contrário, uma busca em largura (BFS) a partir do Palácio, restrita a
+$C\setminus\{u\}$, verifica se todos os setores restantes são alcançados.
+Para um \emph{Swap}, testa-se primeiro a capacidade e, se ela for
+respeitada, uma BFS restrita a $(C\setminus\{u\})\cup\{v\}$ decide a
+conectividade. Cada BFS custa $O(\sum_{w\in C}\deg w)$ e é o passo mais
+caro de uma iteração; é ela que domina o tempo de execução nas instâncias
+maiores (Seção~\ref{sec:res}).
+
+\subsection{Temperatura, resfriamento e parada}
+
+As temperaturas são definidas pela probabilidade de aceitar uma piora
+típica \citep{Johnson1989}. Antes da busca, uma caminhada aleatória a partir
+da solução gulosa aceita $N_{\mathrm{cal}}=100$ movimentos viáveis
+quaisquer e registra as variações $\Delta$; se nenhuma piora aparecer, a
+caminhada continua até $10N_{\mathrm{cal}}$ tentativas. A escala $d$ é a
+média de $|\Delta|$ das pioras observadas (na falta delas, a média das
+variações não nulas, ou $d=1$). A temperatura inicial
+$T_0=-d/\ln p_0$ faz uma piora de tamanho $d$ ser aceita com probabilidade
+$p_0$, e a final, $T_{\min}=-d/\ln p_{\min}$, com probabilidade $p_{\min}$.
+O resfriamento é geométrico, $T\gets\alpha T$, com $L=50|S|$ iterações por
+nível. A busca termina quando $T\leq T_{\min}$ ou após $K_{\max}=100$
+níveis. Como $T_0$ e $T_{\min}$ são ambos proporcionais a $d$, o número de
+níveis não depende da instância: é o menor $k$ com
+$\alpha^k\leq\ln p_0/\ln p_{\min}$.
+
+\subsection{Implementação e alterações em relação à proposta}
+
+O SA foi implementado em C++17, sem bibliotecas externas, em cerca de 700
+linhas. Seguindo as convenções da disciplina, o programa lê a instância da
+entrada padrão, imprime a melhor solução na saída padrão, grava-a no arquivo
+dado como primeiro argumento e recebe os parâmetros pela linha de comando
+(\texttt{-{}-seed}, \texttt{-{}-alpha}, \texttt{-{}-L}, \texttt{-{}-p0},
+\texttt{-{}-pmin}, \texttt{-{}-padd}, \texttt{-{}-premove}, entre outros). Ao
+final, a melhor solução é verificada do zero (BFS e recálculo de $W$), e um
+segundo verificador, em Python, confere os arquivos de solução. A correção
+do SA e do modelo foi testada contra a enumeração exaustiva em 40 instâncias
+aleatórias com 12 a 16 setores: o modelo encontrou o ótimo em todas, e o SA
+também. O modelo foi implementado em Python com a interface do HiGHS.
+
+Em relação à proposta, há três diferenças. A proposta enumerava todos os
+movimentos viáveis do operador sorteado, o que custaria até
+$O(|C|\cdot|N(C)|)$ testes por troca; ela foi substituída pelo sorteio com
+até 100 tentativas, e a verificação inicial de existência de algum movimento
+viável foi omitida, pois iterações sem movimento já são tratadas. O modelo
+no solver usa a linearização compacta de (PLI-3). Por fim, a calibração da
+Seção~\ref{sec:calib} alterou $p_0$, $p_{\min}$ e as probabilidades dos
+operadores; $\alpha$, $L$ e $K_{\max}$ foram mantidos.
+
+% ---------------------------------------------------------------------------
+\section{Resultados}\label{sec:res}
+
+\subsection{Protocolo experimental}
+
+Foram usadas as doze instâncias de referência, jifc01 a jifc12, em três
+famílias de quatro instâncias com $n=500$, 1000, 1500 e 2000 setores. O SA
+foi compilado com g++~15.2 (\texttt{-O2 -march=native}) e executado em um
+Intel Core i5-10210U (4 núcleos físicos, 8 \emph{threads}, até 4{,}2\,GHz)
+com 7\,GB de memória, sob Ubuntu~26.04, com sete execuções simultâneas; os
+tempos relatados são tempos de relógio de cada execução sob essa carga. A
+calibração usou as sementes 101 a 108, e os experimentos finais, as sementes
+1 a 10. O modelo foi resolvido com o HiGHS~1.15.1 \citep{HuangfuHall2018},
+com uma \emph{thread}, \texttt{mip\_rel\_gap}$=0$ e limite de 1800\,s por
+instância, três instâncias por vez, na mesma máquina. Os percentuais
+respeitam o sentido de maximização: a melhoria de SF sobre a solução inicial
+SI é $100(\mathrm{SF}-\mathrm{SI})/\mathrm{SI}$, o desvio para o melhor valor
+conhecido é $100(\mathrm{BKV}-\mathrm{SF})/\mathrm{BKV}$, negativo quando a
+solução supera o BKV, e o gap do solver é
+$100(\text{limite}-\text{valor})/\text{limite}$. Todas as execuções,
+soluções e protocolos estão no repositório, com scripts que as reproduzem.
+
+\subsection{Calibração dos parâmetros}\label{sec:calib}
+
+Os parâmetros foram calibrados um fator por vez nas instâncias jifc01,
+jifc05 e jifc09 ($n=500$, uma de cada família), com as sementes 101 a 103
+(101 a 108 na última etapa), medindo o desvio médio para o BKV. A primeira
+etapa variou as temperaturas, com os operadores da proposta (40/30/30).
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Desvio médio para o BKV (\%) em função de $p_0$ e $p_{\min}$, com
+    $\alpha=0{,}95$, $L=50|S|$ e operadores 40/30/30. Entre parênteses, o
+    número de níveis de temperatura.}
+  \label{tab:temp}
+  \input{tabelas/calibracao_temperatura.tex}
+\end{table}
+
+A Tabela~\ref{tab:temp} mostra que a temperatura final é o fator dominante.
+Com $p_{\min}=10^{-3}$, a busca termina ainda quente, após 35 a 67 níveis, e
+o desvio fica perto de 2\%; em jifc09, nenhuma das três execuções melhorou a
+solução inicial, com qualquer $p_0$. Reduzir $p_{\min}$ para $10^{-20}$
+diminui o desvio médio entre 2{,}0 e 2{,}3 pontos percentuais; descer a
+$10^{-40}$ ganha no máximo mais 0{,}04 ponto, com 14 níveis a mais. Quanto à
+temperatura inicial, $p_0=0{,}5$ foi melhor que $p_0=0{,}8$ e que
+$p_0=0{,}3$ em todas as colunas, e com menos níveis que $p_0=0{,}8$. Foram
+escolhidos $p_0=0{,}5$ e $p_{\min}=10^{-20}$, o que resulta em 82 níveis,
+abaixo de $K_{\max}$.
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Desvio médio para o BKV (\%) em função de $\alpha$ e $L$, com
+    $p_0=0{,}5$, $p_{\min}=10^{-20}$ e operadores 40/30/30.}
+  \label{tab:resf}
+  \input{tabelas/calibracao_resfriamento.tex}
+\end{table}
+
+O esforço de uma execução é proporcional ao número de níveis vezes $L$. Na
+Tabela~\ref{tab:resf}, as configurações de esforço semelhante
+($\alpha=0{,}90$ com $L=100|S|$, $\alpha=0{,}95$ com $L=50|S|$ e
+$\alpha=0{,}98$ com $L=25|S|$) têm desvios de $-0{,}12\%$, $-0{,}26\%$ e
+$-0{,}29\%$, e a última custa cerca de 27\% mais. Aumentar o esforço em até
+cinco vezes reduz o desvio em no máximo 0{,}26 ponto percentual, e por isso
+os valores da proposta, $\alpha=0{,}95$ e $L=50|S|$, foram mantidos.
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Desvio médio para o BKV (\%) por mistura de operadores, com 8
+    sementes, e fração das iterações sem movimento.}
+  \label{tab:ops}
+  \input{tabelas/calibracao_operadores.tex}
+\end{table}
+
+A Tabela~\ref{tab:ops} explica o efeito das probabilidades dos operadores.
+As boas soluções saturam a capacidade do aqueduto (nas soluções finais,
+$W(C)$ fica acima de 99{,}9\% de $H$), e nelas quase nenhuma inclusão é
+viável: com 40\% de \emph{Add}, 36\% das iterações terminam sem movimento e
+são desperdiçadas. Deslocar probabilidade para o \emph{Swap}, que substitui
+setores sem alterar muito o consumo, e para o \emph{Remove}, que libera
+capacidade, reduz esse desperdício para menos de 9\% e melhorou o resultado
+nas três instâncias. A configuração final usa \emph{Add}, \emph{Remove} e
+\emph{Swap} com probabilidades 10\%, 20\% e 70\%; a mistura 15/25/60 ficou
+praticamente empatada com ela.
+
+\subsection{Resultados finais}
+
+A Tabela~\ref{tab:res} apresenta, para cada instância, a média de dez
+replicações do SA com a configuração calibrada e o resultado do solver.
+SI é o valor médio da solução gulosa, SF o melhor valor encontrado pelo SA
+(média, desvio padrão e máximo), ``mel.'' a melhoria média de SF sobre SI e
+``desv.'' o desvio médio para o BKV. Valores de SF máximo acima do BKV estão
+em negrito.
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.2pt}
+  \caption{Resultados do SA (configuração calibrada) e do HiGHS.}
+  \label{tab:res}
+  \input{tabelas/resultados.tex}
+\end{table}
+
+Todas as 120 soluções produzidas pelo SA foram confirmadas pelos dois
+verificadores. O SA melhorou a solução gulosa em todas as execuções, em média
+10{,}2\%, com ganhos maiores nas famílias jifc01--jifc04 (7{,}0\% a 17{,}3\%)
+e jifc05--jifc08 (10{,}2\% a 17{,}2\%) e menores na família jifc09--jifc12
+(1{,}9\% a 5{,}3\%), em que a solução gulosa já é boa. O desvio padrão entre
+replicações não passa de 0{,}31\% do valor médio, de modo que o resultado
+depende pouco da semente.
+
+Em nove das doze instâncias, a média do SA supera o BKV, e a vantagem tende
+a crescer com o tamanho da instância, chegando a 12{,}8\% em jifc04. Nas três
+instâncias restantes (jifc01, jifc09 e jifc10), a média fica entre 0{,}18\% e
+0{,}41\% abaixo do BKV; a melhor replicação fica 0{,}13\% abaixo dele em
+jifc01 e 0{,}04\% em jifc09, e o supera em jifc10. Em jifc01, o solver provou
+que o BKV é ótimo. Como os BKV das instâncias maiores foram
+superados por margem grande, os limites superiores do solver são uma
+referência mais informativa: nenhuma solução do SA os ultrapassa, e a melhor
+solução de cada instância está entre 0{,}13\% e 4{,}7\% abaixo do limite.
+Esse valor limita a distância ao ótimo por cima, pois inclui também a folga
+do próprio limite.
+
+O desempenho do solver depende fortemente do tamanho da instância. Com
+$n=500$, ele resolveu jifc01 até a otimalidade em 1777\,s e terminou jifc05 e
+jifc09 com gaps de 5{,}4\% e 1{,}0\%. Em jifc05, sua solução supera o BKV, mas
+fica 1{,}6\% abaixo da melhor do SA; em jifc09, ela (45\,256) supera a média
+do SA (45\,159), mas não sua melhor replicação (45\,327), e fica abaixo do
+BKV. Com $n\ge1000$, as soluções inteiras
+obtidas em 1800\,s contêm apenas o Palácio e poucos vizinhos, com esplendor
+entre 106 e 868, e o gap fica acima de 99\%; em jifc04, jifc07, jifc08,
+jifc11 e jifc12, a árvore de busca não passou de dois nós. A causa é a
+relaxação linear fraca do modelo de fluxo: com $M=n-1$ em (PLI-6)--(PLI-7),
+um setor com $x_i$ próximo de zero pode receber e repassar fluxo, de modo que
+a relaxação quase ignora a conectividade e o limite se aproxima do de uma
+mochila fracionária. Um modelo mais forte exigiria, por exemplo, cortes de
+conectividade gerados sob demanda \citep{MagnantiWolsey1995}. Esse
+comportamento é coerente com o padrão dos BKV: ótimos ou quase ótimos nas
+instâncias menores e cada vez mais distantes do ótimo nas maiores, o que
+sugere que os BKV destas últimas foram obtidos com esforço limitado.
+
+O tempo do SA cresce com $n$ e com $|C|$, pois o número de iterações é
+proporcional a $n$ e cada BFS a $|C|$: em média, de 43 a 52\,s nas
+instâncias com $n=500$ e de 533 a 850\,s nas com $n=2000$. A execução mais
+longa levou 895\,s, menos da metade do tempo dado ao solver. Em média, a
+melhor solução é encontrada após 68\% a 98\% do tempo de execução, em geral
+nos níveis frios, como ilustra a Figura~\ref{fig:conv}. No primeiro nível,
+em que cerca de 70\% dos movimentos são aceitos, a solução corrente cai bem
+abaixo da gulosa; a partir daí, ela sobe de forma contínua, supera a solução
+inicial no nível 36 e se estabiliza perto do nível 70, quando menos de
+0{,}1\% dos movimentos ainda é aceito.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.8\textwidth, height=5cm, xlabel={nível de temperatura $k$},
+                 ylabel={esplendor}, legend pos=south east, xmin=0, xmax=81,
+                 scaled y ticks=false, font=\small,
+                 y tick label style={/pgf/number format/.cd, fixed, 1000 sep={\,}}]
+      \addplot[thin, gray] table[x=level, y=current, col sep=comma]
+        {../../results/sa_calibrada/trace/jifc06_calibrada_s1.csv};
+      \addplot[thick, black] table[x=level, y=best, col sep=comma]
+        {../../results/sa_calibrada/trace/jifc06_calibrada_s1.csv};
+      \legend{solução corrente, melhor solução}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Evolução do SA em jifc06 (semente 1), ao final de cada nível.}
+  \label{fig:conv}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Configuração da proposta e configuração calibrada (sementes 1 a 5).}
+  \label{tab:prop}
+  \input{tabelas/proposta_vs_calibrada.tex}
+\end{table}
+
+A Tabela~\ref{tab:prop} compara as duas configurações nas mesmas sementes.
+A configuração da proposta ($p_0=0{,}8$, $p_{\min}=10^{-3}$, operadores
+40/30/30) termina ainda quente e fica, em média, 3{,}4 pontos percentuais
+atrás da calibrada; em toda a família jifc09--jifc12, nenhuma de suas
+replicações melhorou a solução gulosa. A configuração calibrada é melhor em
+todas as instâncias, e não apenas nas três usadas para calibrar, ao custo de
+cerca de 1{,}8 vez o tempo da proposta (de 1{,}6 a 2{,}7 vezes).
+
+% ---------------------------------------------------------------------------
+\section{Conclusão}\label{sec:concl}
+
+O \emph{Simulated Annealing}, restrito a soluções viáveis e com testes de
+conectividade por BFS, produziu soluções de alta qualidade para todas as
+instâncias, superando em média o BKV em nove das doze e ficando a menos de
+0{,}5\% dele nas demais, em no máximo 15 minutos por execução. O modelo PLIM,
+com a linearização compacta da restrição hídrica, é competitivo nas
+instâncias com 500 setores, em que provou a otimalidade de jifc01 e superou
+a média do SA em jifc09, mas não produziu soluções úteis em 30 minutos a partir de 1000
+setores. Ainda assim, seus limites superiores situam as soluções do SA a no
+máximo 4{,}7\% do ótimo.
+
+A calibração mostrou que a escolha da temperatura final é decisiva neste
+problema: a configuração da proposta encerrava a busca antes que a solução
+convergisse. Mostrou também que a capacidade hídrica saturada torna as
+inclusões quase sempre inviáveis, o que favorece um peso maior para as
+trocas. Como a melhor solução ainda é encontrada nos últimos níveis, uma
+linha de continuação é estender a fase fria, por exemplo com reaquecimentos
+ou uma busca local final. Do lado exato, cortes de conectividade gerados sob
+demanda devem fortalecer a relaxação e permitir avaliar melhor a distância
+ao ótimo.
+
+\section*{Declaração sobre o uso de IA}
+
+Este trabalho foi desenvolvido com o apoio do assistente de IA Claude
+(Anthropic). A ferramenta foi usada na implementação do código (o
+\emph{Simulated Annealing} em C++, o modelo no HiGHS e os scripts de
+experimentos e verificação, em Python), na execução e análise dos
+experimentos e na redação e revisão deste relatório. A escolha do problema e
+da meta-heurística foi da dupla. Os autores revisaram o código, os
+resultados e o texto e são responsáveis pelo conteúdo entregue.
+
+\begin{thebibliography}{9}
+\bibitem[Huangfu e Hall(2018)]{HuangfuHall2018}
+Q.~Huangfu e J.~A.~J. Hall. Parallelizing the dual revised simplex method.
+\emph{Mathematical Programming Computation}, 10(1):119--142, 2018.
+
+\bibitem[Johnson et~al.(1989)]{Johnson1989}
+D.~S. Johnson, C.~R. Aragon, L.~A. McGeoch e C.~Schevon. Optimization by
+simulated annealing: an experimental evaluation; part I, graph partitioning.
+\emph{Operations Research}, 37(6):865--892, 1989.
+
+\bibitem[Kirkpatrick et~al.(1983)]{Kirkpatrick1983}
+S.~Kirkpatrick, C.~D. Gelatt e M.~P. Vecchi. Optimization by simulated
+annealing. \emph{Science}, 220(4598):671--680, 1983.
+
+\bibitem[Magnanti e Wolsey(1995)]{MagnantiWolsey1995}
+T.~L. Magnanti e L.~A. Wolsey. Optimal trees. Em M.~O. Ball et~al.
+(eds.), \emph{Network Models}, Handbooks in Operations Research and
+Management Science, vol.~7, p. 503--615. Elsevier, 1995.
+
+\bibitem[Ogryczak e Tamir(2003)]{OgryczakTamir2003}
+W.~Ogryczak e A.~Tamir. Minimizing the sum of the $k$ largest functions in
+linear time. \emph{Information Processing Letters}, 85(3):117--122, 2003.
+\end{thebibliography}
+
+\end{document}

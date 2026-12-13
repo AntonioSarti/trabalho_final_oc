@@ -15,12 +15,10 @@ struct Instance {
     int p = 0;      // setor do Palácio (0-indexado)
     int64 H = 0;    // capacidade do aqueduto
     std::vector<int64> e, a, f;
-    std::vector<std::vector<int>> adj;  // listas de adjacência ordenadas
+    std::vector<std::vector<int>> adj;  // listas de adjacência
 
     // Lê no formato descrito em instances/Readme_origem.md.
     static Instance read(std::istream& in);
-
-    bool adjacent(int u, int v) const;
 };
 
 // Verifica uma solução a partir do zero (sem estruturas incrementais):
